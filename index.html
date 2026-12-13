@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>電波／光學干涉陣列模擬 Interferometry Array</title>
+<style>
+:root{--bg:#0b0a1a;--card:#1a1836;--card2:#12102a;--ink:#efeaff;--mut:#a49fd0;--acc:#8f7bff;--acc2:#4de3ff;--warn:#ffb347;--bad:#ff7b7b;--line:#37336b}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1000px 500px at 80% -10%,#2c2470,transparent),var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;line-height:1.55}
+header,main,footer{max-width:1080px;margin:auto;padding:16px}h1{margin:.2em 0;font-size:clamp(1.55rem,5vw,2.4rem)}h2{font-size:1.12rem;margin:.2em 0 .6em;color:var(--acc2)}
+.sub{color:var(--mut)}.grid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:860px){.grid{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}}
+.card{background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:14px;padding:16px}
+label{display:block;margin:12px 0 4px;font-weight:600}label .val{color:var(--acc2);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}select{width:100%;padding:9px;border-radius:8px;border:1px solid var(--line);background:#0d0b24;color:var(--ink)}
+button{background:#262254;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 14px;margin:4px 4px 4px 0;cursor:pointer;font-size:.95rem}button:hover,button.on{background:var(--acc);color:#120e33;font-weight:700}
+canvas{width:100%;height:auto;background:#08071a;border:1px solid var(--line);border-radius:10px;display:block}
+.kv{display:grid;grid-template-columns:1fr auto;gap:6px 12px}.kv b{color:var(--acc2);text-align:right;font-variant-numeric:tabular-nums}.kv span{color:var(--mut)}
+.note{font-size:.9rem;color:var(--mut);border-left:3px solid var(--acc);padding:6px 10px;background:#ffffff10;border-radius:0 8px 8px 0;margin:10px 0}
+.note.warn{border-left-color:var(--warn);color:#ffe2b8}
+code{color:var(--acc2)}footer{color:var(--mut);font-size:.88rem}
+.legend{font-size:.85rem;color:var(--mut)} .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 4px 0 10px;vertical-align:middle}
+</style>
+</head>
+<body>
+<header>
+<h1>🔭 干涉陣列模擬</h1>
+<p class="sub">把多台望遠鏡用基線連起來，解析度由最長基線決定：<code>θ ≈ λ / B</code>。地球自轉讓每條基線在 uv 平面掃出橢圓軌跡，uv 覆蓋越完整，合成波束越乾淨。本頁即時計算真實的 uvw 幾何、條紋可見度與靈敏度——陣列預設（VLTI／ALMA／VLA／EHT）皆為<b>近似佈局</b>，非測量座標。</p>
+<div id="presets"></div>
+<p class="note" id="presetNote"></p>
+</header>
+<main class="grid">
+<section class="card">
+<h2>觀測參數</h2>
+<label>波長 λ <span class="val" id="vLambda"></span></label>
+<input type="range" id="lambdaSlider" min="-6.4" max="0" step="0.01">
+<label>目標赤緯 δ <span class="val" id="vDec"></span></label>
+<input type="range" id="decSlider" min="-85" max="85" step="1">
+<label>觀測時長（時角範圍） <span class="val" id="vTrack"></span></label>
+<input type="range" id="trackSlider" min="0.5" max="12" step="0.5">
+<label>目前時角 H（快照） <span class="val" id="vHour"></span></label>
+<input type="range" id="hourSlider" min="-6" max="6" step="0.1">
+<label>最低仰角（地平限制） <span class="val" id="vEl"></span></label>
+<input type="range" id="elSlider" min="0" max="45" step="1">
+<label>基線縮放（探索 λ/B） <span class="val" id="vScale"></span></label>
+<input type="range" id="scaleSlider" min="-1.3" max="0.48" step="0.01">
+<p class="note warn" id="scaleWarn" style="display:none">⚠️ 目前最長基線已超過地球直徑（12,742 km），地面陣列不可能達到——此為純粹的數學外推。</p>
+</section>
+<section class="card">
+<h2>目標源與靈敏度</h2>
+<label>源模型</label>
+<select id="modelSelect">
+<option value="point">點源（V = 1）</option>
+<option value="disk">均勻圓盤（2J₁(x)/x）</option>
+<option value="gaussian">高斯源</option>
+<option value="binary">等亮雙星（|cos|）</option>
+</select>
+<label>源角大小（直徑／FWHM／間隔） <span class="val" id="vSrc"></span></label>
+<input type="range" id="srcSlider" min="-3" max="4" step="0.02">
+<label>單台口徑 D <span class="val" id="vDish"></span></label>
+<input type="range" id="dishSlider" min="0.5" max="100" step="0.1">
+<label>頻寬 Δν <span class="val" id="vBw"></span></label>
+<input type="range" id="bwSlider" min="-1" max="4.2" step="0.02">
+<label>積分時間 t <span class="val" id="vTint"></span></label>
+<input type="range" id="tintSlider" min="-1" max="2.78" step="0.02">
+<label>系統溫度 T<sub>sys</sub> <span class="val" id="vTsys"></span></label>
+<input type="range" id="tsysSlider" min="5" max="400" step="1">
+<p class="note">靈敏度採電波輻射計公式（雙偏振、η<sub>A</sub>=0.7 假設）；光學／紅外干涉受背景與大氣相干限制，此公式不適用，僅供量級參考。</p>
+</section>
+<section class="card">
+<h2>解析度與陣列</h2>
+<div class="kv" id="kvRes"></div>
+</section>
+<section class="card">
+<h2>波束、可見度與靈敏度</h2>
+<div class="kv" id="kvBeam"></div>
+</section>
+<section class="card wide">
+<h2>uv 平面覆蓋（地球自轉掃描）</h2>
+<canvas id="uvCanvas" width="920" height="620"></canvas>
+<p class="legend"><span class="dot" style="background:#8f7bff"></span>觀測時段內的 uv 取樣（含共軛點 −u,−v，較淡）<span class="dot" style="background:#4de3ff"></span>目前時角快照。u 向東、v 向北（天空座標），單位為波長 λ 的倍數。目標在地平限制以下時該基線不取樣。</p>
+</section>
+<section class="card">
+<h2>條紋可見度 V(B)</h2>
+<canvas id="visCanvas" width="640" height="440"></canvas>
+<p class="legend">可見度振幅隨基線長度（投影基線，假設基線方向與源結構對齊）。直線標出目前最長基線 B<sub>max</sub>。</p>
+</section>
+<section class="card">
+<h2>陣列佈局（示意）</h2>
+<canvas id="layoutCanvas" width="640" height="440"></canvas>
+<p class="legend" id="layoutLegend"></p>
+</section>
+<section class="card wide">
+<h2>公式與簡化說明</h2>
+<p class="note">
+條紋間距 <code>θ ≈ λ/B</code>（弧度）；單台望遠鏡 Rayleigh 判據 <code>1.22λ/D</code>。
+基線向量 <b>B</b> 投影到天空平面得 (u,v)，沿視線方向為 w（幾何延遲 τ = w/c）。
+(u,v) 是天空亮度分布的傅立葉取樣點；合成波束以 uv 取樣的二階矩近似（高斯近似，實際波束取決於加權與去卷積）。
+均勻圓盤可見度 <code>V = 2J₁(πθB/λ)/(πθB/λ)</code>，第一零點在 B = 1.22λ/θ；
+高斯源 <code>V = exp(−π²θ²u²/(4 ln2))</code>（θ 為 FWHM）；等亮雙星 <code>V = |cos(πθu)|</code>。
+靈敏度 <code>σ = SEFD/√(N(N−1)Δνt)</code>，<code>SEFD = 2kT<sub>sys</sub>/A<sub>eff</sub></code>。
+簡化：球形地球、忽略大氣相位擾動與校準誤差、忽略 w 項的非共面效應、預設站點座標為近似值、未模擬影像重建（CLEAN 等）。
+</p>
+</section>
+</main>
+<footer>
+<p><b>免責聲明：</b>本網站為非營利教育模擬，僅供教學與概念理解；陣列預設（VLTI／ALMA／VLA／EHT 等）為近似佈局與近似參數，不代表各設施的實際測量座標、性能或排程。所有數值為簡化模型估計，不構成觀測提案或工程設計依據。</p>
+</footer>
+<script>
+"use strict";
+const C=299792458, KB=1.380649e-23, JY=1e-26, RE=6371000, RAD2AS=206264.80624709636;
+const D2R=Math.PI/180;
+const state={preset:"eht",lambda:1.3e-3,dec:-29,trackH:8,hourAngle:0,elMin:15,scale:1,
+  model:"disk",srcMas:0.05,dishD:12,bwMHz:4000,tintMin:240,tsys:100};
+
+/* ---------- core math ---------- */
+function resolutionRad(lambda,B){return lambda/B;}                    // fringe spacing
+function rayleighRad(lambda,D){return 1.22*lambda/D;}
+function besselJ1(x){
+  const ax=Math.abs(x); if(ax===0)return 0;
+  let r;
+  if(ax<=25){ // power series
+    let term=ax/2,sum=term; const q=-(ax*ax)/4;
+    for(let k=1;k<200;k++){term*=q/(k*(k+1));sum+=term;if(Math.abs(term)<1e-16*Math.abs(sum))break;}
+    r=sum;
+  }else{ // asymptotic expansion with first correction
+    const w=ax-3*Math.PI/4;
+    r=Math.sqrt(2/(Math.PI*ax))*(Math.cos(w)-(3/(8*ax))*Math.sin(w));
+  }
+  return x<0?-r:r;
+}
+function visibility(model,thetaRad,uLambda){ // uLambda = projected baseline in wavelengths
+  if(model==="point")return 1;
+  if(thetaRad<=0||uLambda<=0)return 1;
+  if(model==="disk"){const x=Math.PI*thetaRad*uLambda;return Math.abs(2*besselJ1(x)/x);}
+  if(model==="gaussian"){const a=Math.PI*thetaRad*uLambda;return Math.exp(-a*a/(4*Math.LN2));}
+  if(model==="binary")return Math.abs(Math.cos(Math.PI*thetaRad*uLambda));
+  return 1;
+}
+function diskFirstNullBaseline(lambda,thetaRad){return 1.2196698912665045*lambda/thetaRad;}
+function sefdJy(tsys,dishD,eta){eta=eta||0.7;const A=eta*Math.PI*dishD*dishD/4;return 2*KB*tsys/A/JY;}
+function sensitivityJy(tsys,dishD,N,bwHz,tSec){
+  if(N<2)return Infinity;
+  return sefdJy(tsys,dishD)/Math.sqrt(N*(N-1)*bwHz*tSec); // dual-pol radiometer eq.
+}
+function geometricDelaySec(wMeters){return wMeters/C;}
+
+/* antenna ECEF positions (spherical Earth) */
+function enuToEcef(latDeg,lonDeg,E,N,U){
+  const la=latDeg*D2R,lo=lonDeg*D2R;
+  const up=[Math.cos(la)*Math.cos(lo),Math.cos(la)*Math.sin(lo),Math.sin(la)];
+  const east=[-Math.sin(lo),Math.cos(lo),0];
+  const north=[-Math.sin(la)*Math.cos(lo),-Math.sin(la)*Math.sin(lo),Math.cos(la)];
+  return [RE*up[0]+E*east[0]+N*north[0]+U*up[0],
+          RE*up[1]+E*east[1]+N*north[1]+U*up[1],
+          RE*up[2]+E*east[2]+N*north[2]+U*up[2]];
+}
+function latLonToEcef(latDeg,lonDeg){return enuToEcef(latDeg,lonDeg,0,0,0);}
+/* sky basis in ECEF: hour angle H is local at reference longitude lon0.
+   Source sub-longitude lambdaS = lon0 - H. u axis = east on sky, v = north, w toward source. */
+function skyBasis(decDeg,hourAngleDeg,lon0Deg){
+  const dec=decDeg*D2R, lam=(lon0Deg-hourAngleDeg)*D2R;
+  const s=[Math.cos(dec)*Math.cos(lam),Math.cos(dec)*Math.sin(lam),Math.sin(dec)];
+  const u=[-Math.sin(lam),Math.cos(lam),0];
+  const v=[s[1]*u[2]-s[2]*u[1],s[2]*u[0]-s[0]*u[2],s[0]*u[1]-s[1]*u[0]]; // s x u
+  return {s,u,v};
+}
+function uvwMeters(baselineEcef,decDeg,hourAngleDeg,lon0Deg){
+  const b=skyBasis(decDeg,hourAngleDeg,lon0Deg);
+  const dot=a=>baselineEcef[0]*a[0]+baselineEcef[1]*a[1]+baselineEcef[2]*a[2];
+  return {u:dot(b.u),v:dot(b.v),w:dot(b.s)};
+}
+function elevationDeg(posEcef,decDeg,hourAngleDeg,lon0Deg){
+  const b=skyBasis(decDeg,hourAngleDeg,lon0Deg);
+  const r=Math.hypot(posEcef[0],posEcef[1],posEcef[2]);
+  const sinEl=(posEcef[0]*b.s[0]+posEcef[1]*b.s[1]+posEcef[2]*b.s[2])/r;
+  return Math.asin(Math.max(-1,Math.min(1,sinEl)))/D2R;
+}
+/* synthesized beam (Gaussian 2nd-moment approx) from uv samples in wavelengths */
+function beamFromUV(points){
+  const n=points.length; if(n<3)return null;
+  let mu=0,mv=0; for(const p of points){mu+=p.u;mv+=p.v;} mu/=n;mv/=n;
+  let suu=0,svv=0,suv=0;
+  for(const p of points){const du=p.u-mu,dv=p.v-mv;suu+=du*du;svv+=dv*dv;suv+=du*dv;}
+  suu/=n;svv/=n;suv/=n;
+  const tr=suu+svv,det=suu*svv-suv*suv;
+  const disc=Math.sqrt(Math.max(0,tr*tr/4-det));
+  const eBig=tr/2+disc,eSmall=tr/2-disc;
+  if(eSmall<=0||eBig<=0)return null;
+  const fwhm=e=>2.3548200450309493/(2*Math.PI*Math.sqrt(e)); // radians
+  // eigenvector of smaller eigenvalue -> beam major axis direction in (u,v)
+  let ex,ey;
+  if(Math.abs(suv)>1e-300){ex=suv;ey=eSmall-suu;}else{ex=suu<=svv?1:0;ey=suu<=svv?0:1;}
+  const pa=((Math.atan2(ex,ey)/D2R)%180+180)%180; // deg east of north
+  return {majorRad:fwhm(eSmall),minorRad:fwhm(eBig),paDeg:pa,eigSmall:eSmall,eigBig:eBig};
+}
+
+/* ---------- presets (approximate layouts, labelled on-page) ---------- */
+function spiral(n,rMax){const a=[];for(let i=0;i<n;i++){const r=rMax*Math.sqrt((i+0.5)/n),t=i*2.399963;
+  a.push([r*Math.cos(t),r*Math.sin(t)]);}return a;}
+function vlaArms(){const a=[];for(const az of[0,120,240])for(let i=0;i<9;i++){
+  const r=21000*Math.pow((i+1)/9,1.6);a.push([r*Math.sin(az*D2R),r*Math.cos(az*D2R)]);}return a;}
+const PRESETS={
+ vlti:{name:"VLTI-like（近似）",kind:"enu",lat:-24.627,lon:-70.404,dish:8.2,lambda:2.2e-6,dec:-30,tsys:300,bwMHz:100,tintMin:60,
+   enu:[[0,0],[40,-18],[80,-36],[118,-55]],
+   note:"VLTI 近似：智利 Paranal 緯度 −24.6°，4 台 8.2 m UT，最長基線約 130 m；K 波段（2.2 µm）條紋間距約 3.5 mas。站點位置為示意佈局，非測量座標。"},
+ alma:{name:"ALMA-like（近似）",kind:"enu",lat:-23.023,lon:-67.754,dish:12,lambda:8.7e-4,dec:-30,tsys:70,bwMHz:7500,tintMin:60,
+   enu:spiral(12,8000),
+   note:"ALMA 近似：12 台 12 m 天線以螺旋佈局示意（真實陣列多達 66 台、可重構組態），最長基線約 16 km；0.87 mm 解析度約 11 mas 量級。"},
+ vla:{name:"VLA-like（近似）",kind:"enu",lat:34.079,lon:-107.618,dish:25,lambda:0.06,dec:40,tsys:30,bwMHz:2000,tintMin:60,
+   enu:vlaArms(),
+   note:"VLA 近似：27 台 25 m 天線、Y 形三臂（A 組態臂長約 21 km、最長基線約 36 km）；6 cm 波長解析度約 0.34 角秒。臂方位與站距為示意。"},
+ eht:{name:"EHT-like（近似）",kind:"latlon",lat:-23.02,lon:-67.75,dish:12,lambda:1.3e-3,dec:-29,tsys:100,bwMHz:4000,tintMin:240,
+   stations:[["ALMA",-23.02,-67.75],["NOEMA",44.63,5.91],["IRAM PV",37.07,-3.39],["LMT",18.99,-97.31],
+     ["SMT",32.78,-109.89],["JCMT",19.82,-155.48],["SPT",-89.99,0],["GLT",76.53,-68.71],["KP",31.96,-111.61]],
+   note:"EHT 近似：9 個毫米波站點（座標約略、口徑以 12 m 名義值計，實際各站不同），基線達地球尺度（最長約 12,700 km，南極站–格陵蘭）；1.3 mm 條紋間距約 21 µas——黑洞影像的尺度。赤緯 −29° 對應 Sgr A* 方向。"},
+ ring:{name:"自訂環形陣列",kind:"enu",lat:-30,lon:0,dish:10,lambda:1e-3,dec:-30,tsys:50,bwMHz:1000,tintMin:60,
+   enu:Array.from({length:10},(_,i)=>[1000*Math.cos(i/10*2*Math.PI),1000*Math.sin(i/10*2*Math.PI)]),
+   note:"自訂環形陣列：10 台天線均勻分布於半徑 1 km 圓環（緯度 −30°）。用「基線縮放」與波長滑桿探索 λ/B 的縮放關係。"}
+};
+function antennaPositions(presetKey,scale){
+  const p=PRESETS[presetKey]; let pos;
+  if(p.kind==="latlon")pos=p.stations.map(s=>latLonToEcef(s[1],s[2]));
+  else pos=p.enu.map(e=>enuToEcef(p.lat,p.lon,e[0],e[1],0));
+  if(scale!==1){
+    const c=[0,0,0];pos.forEach(q=>{c[0]+=q[0]/pos.length;c[1]+=q[1]/pos.length;c[2]+=q[2]/pos.length;});
+    pos=pos.map(q=>[c[0]+scale*(q[0]-c[0]),c[1]+scale*(q[1]-c[1]),c[2]+scale*(q[2]-c[2])]);
+  }
+  return pos;
+}
+function baselines(pos){
+  const out=[];
+  for(let i=0;i<pos.length;i++)for(let j=i+1;j<pos.length;j++){
+    const b=[pos[j][0]-pos[i][0],pos[j][1]-pos[i][1],pos[j][2]-pos[i][2]];
+    out.push({i,j,b,len:Math.hypot(b[0],b[1],b[2])});
+  }
+  return out;
+}
+/* uv coverage over an hour-angle track; both endpoints must be above elMin */
+function uvCoverage(st){
+  const p=PRESETS[st.preset],pos=antennaPositions(st.preset,st.scale),bl=baselines(pos);
+  const steps=Math.max(9,Math.min(241,Math.round(14000/Math.max(1,bl.length))));
+  const pts=[],snap=[];
+  const sample=(Hdeg,arr)=>{
+    const els=pos.map(q=>elevationDeg(q,st.dec,Hdeg,p.lon));
+    for(const b of bl){
+      if(els[b.i]<st.elMin||els[b.j]<st.elMin)continue;
+      const w=uvwMeters(b.b,st.dec,Hdeg,p.lon);
+      arr.push({u:w.u/st.lambda,v:w.v/st.lambda,w:w.w});
+      arr.push({u:-w.u/st.lambda,v:-w.v/st.lambda,w:-w.w,conj:true});
+    }
+  };
+  for(let k=0;k<steps;k++){
+    const H=(-st.trackH/2+st.trackH*k/(steps-1))*15;
+    sample(H,pts);
+  }
+  sample(st.hourAngle*15,snap);
+  const lens=bl.map(b=>b.len);
+  return {points:pts,snapshot:snap,baselines:bl,positions:pos,
+    bMax:Math.max.apply(null,lens),bMin:Math.min.apply(null,lens),nAnt:pos.length};
+}
+/* ---------- formatting ---------- */
+const $=id=>document.getElementById(id);
+function fmtAngle(rad){
+  const as=rad*RAD2AS;
+  if(as>=60)return (as/60).toFixed(2)+" 角分";
+  if(as>=1)return as.toFixed(2)+" 角秒";
+  if(as>=0.001)return (as*1000).toFixed(2)+" mas";
+  return (as*1e6).toFixed(1)+" µas";
+}
+function fmtLen(m){
+  if(m>=1000)return (m/1000).toLocaleString("en-US",{maximumFractionDigits:m>=100000?0:1})+" km";
+  if(m>=1)return m.toFixed(m>=100?0:1)+" m";
+  return (m*100).toFixed(1)+" cm";
+}
+function fmtLambda(l){
+  if(l>=0.01)return (l*100).toFixed(l>=1?0:1)+" cm";
+  if(l>=0.001)return (l*1000).toFixed(2)+" mm";
+  if(l>=1e-6)return (l*1e6).toFixed(2)+" µm";
+  return (l*1e9).toFixed(0)+" nm";
+}
+function bandName(l){
+  if(l<4e-7)return "紫外"; if(l<7.5e-7)return "可見光"; if(l<5e-6)return "近紅外";
+  if(l<3e-5)return "中紅外"; if(l<1e-3)return "次毫米"; if(l<1e-2)return "毫米波";
+  if(l<0.3)return "微波（cm）"; return "電波（m）";
+}
+function fmtUV(u){const a=Math.abs(u);
+  if(a>=1e9)return (u/1e9).toFixed(2)+" Gλ"; if(a>=1e6)return (u/1e6).toFixed(2)+" Mλ";
+  if(a>=1e3)return (u/1e3).toFixed(1)+" kλ"; return u.toFixed(0)+" λ";}
+function fmtDelay(s){const a=Math.abs(s);
+  if(a>=1e-3)return (s*1e3).toFixed(2)+" ms"; if(a>=1e-6)return (s*1e6).toFixed(2)+" µs";
+  return (s*1e9).toFixed(0)+" ns";}
+function fmtJy(j){if(!isFinite(j))return "—";
+  if(j>=1)return j.toFixed(2)+" Jy"; if(j>=1e-3)return (j*1e3).toFixed(2)+" mJy";
+  return (j*1e6).toFixed(1)+" µJy";}
+
+/* ---------- UI ---------- */
+let lastCov=null,lastBeam=null;
+function buildPresets(){
+  const box=$("presets");box.innerHTML="";
+  for(const key of Object.keys(PRESETS)){
+    const b=document.createElement("button");b.textContent=PRESETS[key].name;b.dataset.key=key;
+    if(key===state.preset)b.className="on";
+    b.onclick=()=>applyPreset(key);box.appendChild(b);
+  }
+}
+function syncControls(){
+  $("lambdaSlider").value=Math.log10(state.lambda);
+  $("decSlider").value=state.dec;$("trackSlider").value=state.trackH;
+  $("hourSlider").value=state.hourAngle;$("elSlider").value=state.elMin;
+  $("scaleSlider").value=Math.log10(state.scale);
+  $("modelSelect").value=state.model;$("srcSlider").value=Math.log10(state.srcMas);
+  $("dishSlider").value=state.dishD;$("bwSlider").value=Math.log10(state.bwMHz);
+  $("tintSlider").value=Math.log10(state.tintMin);$("tsysSlider").value=state.tsys;
+}
+function applyPreset(key){
+  const p=PRESETS[key];state.preset=key;state.lambda=p.lambda;state.dec=p.dec;
+  state.dishD=p.dish;state.tsys=p.tsys;state.bwMHz=p.bwMHz;state.tintMin=p.tintMin;state.scale=1;
+  if(key==="eht"){state.srcMas=0.05;state.model="disk";}
+  if(key==="vlti"){state.srcMas=3;state.model="disk";}
+  buildPresets();syncControls();update();
+}
+function update(){
+  const p=PRESETS[state.preset];
+  $("presetNote").textContent=p.note;
+  const freq=C/state.lambda;
+  $("vLambda").textContent="= "+fmtLambda(state.lambda)+"（"+bandName(state.lambda)+"，"+(freq>=1e12?(freq/1e12).toFixed(1)+" THz":freq>=1e9?(freq/1e9).toFixed(2)+" GHz":(freq/1e6).toFixed(0)+" MHz")+"）";
+  $("vDec").textContent="= "+state.dec.toFixed(0)+"°";
+  $("vTrack").textContent="= "+state.trackH.toFixed(1)+" 小時（H = ±"+(state.trackH/2).toFixed(1)+"h）";
+  $("vHour").textContent="= "+(state.hourAngle>=0?"+":"")+state.hourAngle.toFixed(1)+"h";
+  $("vEl").textContent="= "+state.elMin.toFixed(0)+"°";
+  $("vScale").textContent="= ×"+state.scale.toFixed(2);
+  $("vSrc").textContent="= "+(state.srcMas>=1000?(state.srcMas/1000).toFixed(2)+" 角秒":state.srcMas>=1?state.srcMas.toFixed(2)+" mas":(state.srcMas*1000).toFixed(0)+" µas");
+  $("vDish").textContent="= "+state.dishD.toFixed(1)+" m";
+  $("vBw").textContent="= "+(state.bwMHz>=1000?(state.bwMHz/1000).toFixed(2)+" GHz":state.bwMHz.toFixed(1)+" MHz");
+  $("vTint").textContent="= "+(state.tintMin>=60?(state.tintMin/60).toFixed(1)+" 小時":state.tintMin.toFixed(1)+" 分鐘");
+  $("vTsys").textContent="= "+state.tsys.toFixed(0)+" K";
+
+  const cov=uvCoverage(state);lastCov=cov;
+  const beam=beamFromUV(cov.points);lastBeam=beam;
+  $("scaleWarn").style.display=cov.bMax>12742000?"block":"none";
+  const thetaFringe=resolutionRad(state.lambda,cov.bMax);
+  const thetaDish=rayleighRad(state.lambda,state.dishD);
+  const elNow=elevationDeg(cov.positions[0],state.dec,state.hourAngle*15,p.lon);
+  $("kvRes").innerHTML=
+    "<span>天線數 N／基線數 N(N−1)/2</span><b>"+cov.nAnt+"／"+cov.baselines.length+"</b>"+
+    "<span>最長基線 B<sub>max</sub></span><b>"+fmtLen(cov.bMax)+"</b>"+
+    "<span>最短基線 B<sub>min</sub></span><b>"+fmtLen(cov.bMin)+"</b>"+
+    "<span>條紋間距 λ/B<sub>max</sub></span><b>"+fmtAngle(thetaFringe)+"</b>"+
+    "<span>單台 Rayleigh 1.22λ/D</span><b>"+fmtAngle(thetaDish)+"</b>"+
+    "<span>干涉增益（相對單台）</span><b>×"+(thetaDish/thetaFringe).toLocaleString("en-US",{maximumFractionDigits:0})+"</b>"+
+    "<span>最大幾何延遲 B<sub>max</sub>/c</span><b>"+fmtDelay(geometricDelaySec(cov.bMax))+"</b>"+
+    "<span>目前時角目標仰角（參考站）</span><b>"+elNow.toFixed(1)+"°"+(elNow<state.elMin?"（低於限制）":"")+"</b>"+
+    "<span>uv 取樣點（含共軛）</span><b>"+cov.points.length.toLocaleString()+"</b>";
+  const thetaSrc=state.srcMas/1000/RAD2AS;
+  const uMax=cov.bMax/state.lambda;
+  const vAtMax=visibility(state.model,thetaSrc,uMax);
+  const sefd=sefdJy(state.tsys,state.dishD);
+  const sigma=sensitivityJy(state.tsys,state.dishD,cov.nAnt,state.bwMHz*1e6,state.tintMin*60);
+  let beamHtml;
+  if(beam)beamHtml="<span>合成波束 FWHM（長×短軸，二階矩近似）</span><b>"+fmtAngle(beam.majorRad)+" × "+fmtAngle(beam.minorRad)+"</b>"+
+    "<span>波束長軸位置角 PA（自北向東）</span><b>"+beam.paDeg.toFixed(0)+"°</b>";
+  else beamHtml="<span>合成波束</span><b>uv 取樣不足（目標多在地平限制下）</b>";
+  $("kvBeam").innerHTML=beamHtml+
+    "<span>B<sub>max</sub> 對應空間頻率</span><b>"+fmtUV(uMax)+"</b>"+
+    "<span>源模型在 B<sub>max</sub> 的可見度 V</span><b>"+vAtMax.toFixed(3)+"</b>"+
+    (state.model==="disk"?"<span>均勻圓盤第一零點基線 1.22λ/θ</span><b>"+fmtLen(diskFirstNullBaseline(state.lambda,thetaSrc))+"</b>":"")+
+    "<span>SEFD（η<sub>A</sub>=0.7）</span><b>"+sefd.toLocaleString("en-US",{maximumFractionDigits:0})+" Jy</b>"+
+    "<span>影像噪聲 σ（輻射計公式）</span><b>"+fmtJy(sigma)+"</b>"+
+    "<span>5σ 偵測門檻</span><b>"+fmtJy(5*sigma)+"</b>";
+  drawUV(cov);drawVis(cov,thetaSrc);drawLayout(cov);
+}
+function ctx2d(id){const cv=$(id);if(!cv||!cv.getContext)return null;
+  const ctx=cv.getContext("2d");return ctx?{cv,ctx}:null;}
+function drawUV(cov){
+  const g=ctx2d("uvCanvas");if(!g)return;const{cv,ctx}=g,W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H);
+  let m=1;for(const q of cov.points)m=Math.max(m,Math.abs(q.u),Math.abs(q.v));
+  m*=1.12;const cx=W/2,cy=H/2,sc=Math.min(W,H)/2/m;
+  ctx.strokeStyle="#37336b";ctx.lineWidth=1;
+  for(const f of[0.25,0.5,0.75,1]){ctx.beginPath();ctx.arc(cx,cy,m*f*sc,0,2*Math.PI);ctx.stroke();}
+  ctx.beginPath();ctx.moveTo(0,cy);ctx.lineTo(W,cy);ctx.moveTo(cx,0);ctx.lineTo(cx,H);ctx.stroke();
+  ctx.fillStyle="#a49fd0";ctx.font="15px system-ui";
+  ctx.fillText("u → 東（"+fmtUV(m)+"）",W-170,cy-8);ctx.fillText("v ↑ 北",cx+8,22);
+  ctx.fillText("外圈半徑 = "+fmtUV(m/1.12),14,H-14);
+  for(const q of cov.points){
+    ctx.fillStyle=q.conj?"rgba(143,123,255,0.35)":"rgba(143,123,255,0.85)";
+    ctx.fillRect(cx+q.u*sc-1.6,cy-q.v*sc-1.6,3.2,3.2);
+  }
+  for(const q of cov.snapshot){
+    ctx.fillStyle=q.conj?"rgba(77,227,255,0.45)":"#4de3ff";
+    ctx.beginPath();ctx.arc(cx+q.u*sc,cy-q.v*sc,4,0,2*Math.PI);ctx.fill();
+  }
+  if(cov.points.length===0){ctx.fillStyle="#ffb347";ctx.font="18px system-ui";
+    ctx.fillText("此時段目標都在地平限制以下——調整赤緯、時長或最低仰角。",40,H/2);}
+}
+function drawVis(cov,thetaSrc){
+  const g=ctx2d("visCanvas");if(!g)return;const{cv,ctx}=g,W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H);
+  const padL=52,padR=16,padT=18,padB=44,pw=W-padL-padR,ph=H-padT-padB;
+  const bAxis=cov.bMax*1.15;
+  ctx.strokeStyle="#37336b";ctx.fillStyle="#a49fd0";ctx.font="13px system-ui";ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){const y=padT+ph*i/4;ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+    ctx.fillText((1-i/4).toFixed(2),8,y+4);}
+  ctx.fillText("V",8,padT-4);
+  ctx.fillText("投影基線 B →（至 "+fmtLen(bAxis)+"）",padL,H-12);
+  const cycles=thetaSrc*bAxis/state.lambda;
+  ctx.strokeStyle="#4de3ff";ctx.lineWidth=2;ctx.beginPath();
+  if(state.model==="binary"&&cycles>40){
+    ctx.setLineDash([6,5]);const y=padT+ph*(1-2/Math.PI);
+    ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle="#ffb347";ctx.fillText("雙星條紋振盪過密（>"+Math.round(cycles)+" 週期），虛線為平均值 2/π",padL+6,padT+16);
+  }else{
+    for(let i=0;i<=500;i++){
+      const B=bAxis*i/500,x=padL+pw*i/500;
+      const V=visibility(state.model,thetaSrc,B/state.lambda);
+      const y=padT+ph*(1-V);
+      if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  }
+  const xm=padL+pw*cov.bMax/bAxis;
+  ctx.strokeStyle="#ffb347";ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(xm,padT);ctx.lineTo(xm,padT+ph);ctx.stroke();
+  ctx.fillStyle="#ffb347";ctx.fillText("B_max",xm-16,padT-4);
+  if(state.model==="disk"){
+    const bn=diskFirstNullBaseline(state.lambda,thetaSrc);
+    if(bn<bAxis){const xn=padL+pw*bn/bAxis;ctx.strokeStyle="#ff7b7b";ctx.beginPath();
+      ctx.moveTo(xn,padT);ctx.lineTo(xn,padT+ph);ctx.stroke();
+      ctx.fillStyle="#ff7b7b";ctx.fillText("第一零點",xn-24,padT+ph+18);}
+  }
+}
+function drawLayout(cov){
+  const g=ctx2d("layoutCanvas");if(!g)return;const{cv,ctx}=g,W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H);const p=PRESETS[state.preset];
+  ctx.fillStyle="#a49fd0";ctx.font="13px system-ui";
+  if(p.kind==="latlon"){
+    // equirectangular station map (schematic, no coastlines)
+    ctx.strokeStyle="#37336b";
+    for(let lon=-180;lon<=180;lon+=60){const x=(lon+180)/360*W;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
+      ctx.fillText(lon+"°",x+3,H-6);}
+    for(let lat=-60;lat<=60;lat+=30){const y=(90-lat)/180*H;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();
+      ctx.fillText(lat+"°",4,y-4);}
+    ctx.strokeStyle="rgba(143,123,255,0.4)";
+    for(const b of cov.baselines){
+      const A=p.stations[b.i],B=p.stations[b.j];
+      ctx.beginPath();ctx.moveTo((A[2]+180)/360*W,(90-A[1])/180*H);
+      ctx.lineTo((B[2]+180)/360*W,(90-B[1])/180*H);ctx.stroke();
+    }
+    p.stations.forEach(s=>{const x=(s[2]+180)/360*W,y=(90-s[1])/180*H;
+      ctx.fillStyle="#4de3ff";ctx.beginPath();ctx.arc(x,y,4.5,0,2*Math.PI);ctx.fill();
+      ctx.fillStyle="#efeaff";ctx.fillText(s[0],x+7,y+4);});
+    $("layoutLegend").textContent="全球站點經緯度示意圖（無海岸線，經緯格線每 60°／30°）；連線為基線（直線投影，非大圓路徑）。座標為近似值。";
+  }else{
+    const enu=p.enu.map(e=>[e[0]*state.scale,e[1]*state.scale]);
+    let m=1;enu.forEach(e=>m=Math.max(m,Math.abs(e[0]),Math.abs(e[1])));m*=1.2;
+    const cx=W/2,cy=H/2,sc=Math.min(W,H)/2/m;
+    ctx.strokeStyle="#37336b";
+    for(const f of[0.5,1]){ctx.beginPath();ctx.arc(cx,cy,m*f*sc,0,2*Math.PI);ctx.stroke();}
+    ctx.beginPath();ctx.moveTo(0,cy);ctx.lineTo(W,cy);ctx.moveTo(cx,0);ctx.lineTo(cx,H);ctx.stroke();
+    ctx.fillText("E →",W-40,cy-8);ctx.fillText("N ↑",cx+8,20);
+    ctx.fillText("外圈半徑 ≈ "+fmtLen(m),14,H-12);
+    ctx.strokeStyle="rgba(143,123,255,0.35)";
+    for(const b of cov.baselines){ctx.beginPath();
+      ctx.moveTo(cx+enu[b.i][0]*sc,cy-enu[b.i][1]*sc);
+      ctx.lineTo(cx+enu[b.j][0]*sc,cy-enu[b.j][1]*sc);ctx.stroke();}
+    enu.forEach(e=>{ctx.fillStyle="#4de3ff";ctx.beginPath();
+      ctx.arc(cx+e[0]*sc,cy-e[1]*sc,4.5,0,2*Math.PI);ctx.fill();});
+    $("layoutLegend").textContent="天線相對位置（東 E／北 N，含基線縮放 ×"+state.scale.toFixed(2)+"）；連線為所有基線。佈局為近似示意。";
+  }
+}
+function bind(id,fn){$(id).addEventListener("input",e=>{fn(parseFloat(e.target.value));update();});}
+bind("lambdaSlider",v=>state.lambda=Math.pow(10,v));
+bind("decSlider",v=>state.dec=v);
+bind("trackSlider",v=>state.trackH=v);
+bind("hourSlider",v=>state.hourAngle=v);
+bind("elSlider",v=>state.elMin=v);
+bind("scaleSlider",v=>state.scale=Math.pow(10,v));
+bind("srcSlider",v=>state.srcMas=Math.pow(10,v));
+bind("dishSlider",v=>state.dishD=v);
+bind("bwSlider",v=>state.bwMHz=Math.pow(10,v));
+bind("tintSlider",v=>state.tintMin=Math.pow(10,v));
+bind("tsysSlider",v=>state.tsys=v);
+$("modelSelect").addEventListener("change",e=>{state.model=e.target.value;update();});
+buildPresets();syncControls();update();
+
+window.__app={state,PRESETS,applyPreset,update,
+  resolutionRad,rayleighRad,besselJ1,visibility,diskFirstNullBaseline,
+  sefdJy,sensitivityJy,geometricDelaySec,enuToEcef,latLonToEcef,skyBasis,
+  uvwMeters,elevationDeg,beamFromUV,antennaPositions,baselines,uvCoverage,
+  get lastCov(){return lastCov;},get lastBeam(){return lastBeam;}};
+</script>
+</body>
+</html>
